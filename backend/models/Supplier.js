@@ -1,0 +1,1 @@
+const m=require("mongoose");module.exports=m.model("Supplier",new m.Schema({name:{type:String,required:true,trim:true},email:String,phone:String,address:String},{timestamps:true}));

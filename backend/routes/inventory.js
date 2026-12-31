@@ -1,0 +1,16 @@
+
+const r=require("express").Router(),P=require("../models/Product"),C=require("../models/Category"),S=require("../models/Supplier"),T=require("../models/Stock");const {authenticate,allowRoles}=require("../middleware/auth");
+const read=[authenticate],write=[authenticate,allowRoles("admin","manager")],del=[authenticate,allowRoles("admin")],move=[authenticate,allowRoles("admin","manager","staff")];
+const err=(res,e)=>res.status(400).json({message:e.message});
+const models={products:P,categories:C,suppliers:S};
+for(const [key,M] of Object.entries(models)){
+ const query=()=>key==="products"?M.find().populate("category supplier"):M.find();
+ r.get("/"+key,...read,async(req,res)=>{try{let data=await query();if(key==="products"){const q=String(req.query.search||"").toLowerCase();data=data.filter(x=>(!q||[x.name,x.sku].some(v=>v.toLowerCase().includes(q)))&&(!req.query.category||String(x.category?._id)===req.query.category));}res.json(data)}catch(e){err(res,e)}});
+ r.post("/"+key,...write,async(req,res)=>{try{const body={...req.body};if(key==="products"){body.stock=0;}res.status(201).json(await M.create(body))}catch(e){err(res,e)}});
+ r.put("/"+key+"/:id",...write,async(req,res)=>{try{const body={...req.body};if(key==="products")delete body.stock;const d=await M.findByIdAndUpdate(req.params.id,body,{new:true,runValidators:true});if(!d)return res.status(404).json({message:"Not found"});res.json(d)}catch(e){err(res,e)}});
+ r.delete("/"+key+"/:id",...del,async(req,res)=>{try{if(key==="products"&&await T.exists({product:req.params.id}))return res.status(409).json({message:"Product has stock history; deletion blocked"});if(key==="categories"&&await P.exists({category:req.params.id})||key==="suppliers"&&await P.exists({supplier:req.params.id}))return res.status(409).json({message:"Record is used by products"});const d=await M.findByIdAndDelete(req.params.id);if(!d)return res.status(404).json({message:"Not found"});res.json({message:"Deleted successfully"})}catch(e){err(res,e)}});
+}
+r.post("/stock",...move,async(req,res)=>{try{const {product,type,quantity,note}=req.body;const q=Number(quantity);if(!Number.isSafeInteger(q)||q<1||!["in","out"].includes(type))throw Error("Enter a positive whole quantity");const p=await P.findOneAndUpdate({_id:product,...(type==="out"?{stock:{$gte:q}}:{})},{$inc:{stock:type==="in"?q:-q}},{new:true});if(!p)throw Error("Product not found or insufficient stock");try{const t=await T.create({product,type,quantity:q,note,user:req.user.id});res.status(201).json({stock:p.stock,transaction:t})}catch(e){await P.updateOne({_id:product},{$inc:{stock:type==="in"?-q:q}});throw e}}catch(e){err(res,e)}});
+r.get("/stock",...read,async(req,res)=>{try{res.json(await T.find().populate("product user","name sku username").sort({createdAt:-1}).limit(100))}catch(e){err(res,e)}});
+r.get("/dashboard",...read,async(req,res)=>{try{const p=await P.find().populate("category");const c=await C.countDocuments(),s=await S.countDocuments();const categories={};p.forEach(x=>{const k=x.category?.name||"Uncategorized";categories[k]=(categories[k]||0)+1});res.json({products:p.length,categories:c,suppliers:s,stock:p.reduce((a,x)=>a+x.stock,0),valuation:p.reduce((a,x)=>a+x.stock*x.cost,0),lowStock:p.filter(x=>x.stock<=x.reorderLevel),categoryReport:categories})}catch(e){err(res,e)}});
+module.exports=r;

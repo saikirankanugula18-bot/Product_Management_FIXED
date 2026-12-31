@@ -1,0 +1,1 @@
+const m=require("mongoose");module.exports=m.model("Stock",new m.Schema({product:{type:m.Schema.Types.ObjectId,ref:"Product",required:true},type:{type:String,enum:["in","out"],required:true},quantity:{type:Number,required:true,min:1},user:{type:m.Schema.Types.ObjectId,ref:"User"},note:String},{timestamps:true}));
